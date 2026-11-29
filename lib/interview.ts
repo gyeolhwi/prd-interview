@@ -3,8 +3,8 @@ import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  LOW, MAX_CONFIRM_Q, PASS, UNKNOWN, back as undo, confirmOf, confirmScores, itemText, key, nextTarget, serve, stagesOf, toMarkdown,
-  type DocParts, type Kind, type Pending, type Session,
+  LOW, MAX_CONFIRM_Q, PASS, UNKNOWN, back as undo, confirmOf, confirmScores, contradictionsOf, itemText, key, nextTarget, serve, stagesOf, toMarkdown,
+  type DocParts, type Found, type Kind, type Pending, type Session,
 } from "./engine.ts";
 
 const DATA = path.join(process.cwd(), "data");
@@ -210,7 +210,7 @@ const transcript = (s: Session) =>
   [`${s.kind === "maintenance" ? "유지보수 요청(이미 있는 서비스를 바꾸는 일)" : "아이디어"}: ${s.idea}`,
     ...s.qa.map((q) => `[${stagesOf(s)[q.stage].name}] Q: ${q.question}\nA: ${q.answer}`)].join("\n");
 
-type Scored = { scores: { key: string; score: number; reason: string }[]; contradictions: string[] };
+type Scored = { scores: { key: string; score: number; reason: string }[]; contradictions: Found[] };
 
 function score(s: Session) {
   const C = confirmOf(s);
@@ -220,7 +220,11 @@ function score(s: Session) {
     "score",
     `아래 인터뷰 내용만 근거로 각 항목이 얼마나 구체적으로 채워졌는지 0~1로 채점하라.
 0 = 정보 없음, 0.5 = 막연함, 0.8 = 개발자가 되묻지 않을 정도, 1 = 아주 구체적. 추측으로 점수를 주지 말라. reason 은 한 문장.
-${s.stage >= C ? "contradictions 에는 단계끼리 서로 모순되는 부분을 한 문장씩 적어라(없으면 빈 배열)." : "contradictions 는 빈 배열로 둬라."}
+${s.stage >= C ? `contradictions 에는 진짜 모순만 적어라(없으면 빈 배열). 진짜 모순은 같은 것을 정하는 질문에 함께 성립할 수 없는 답을 한 경우다.
+- 서로 다른 것을 묻는 질문의 답은 달라도 모순이 아니다. 예: "가장 자주 쓰는 사람"과 "돈을 내는 사람"이 달라도 모순이 아니다.
+- "${UNKNOWN}" 답, 아직 정하지 않은 부분, 더 채울 점은 모순이 아니다(점수로 드러난다).
+- [확인] 단계 답은 앞선 답을 정리한 최종 결정이다. 앞 답과 다르다는 것, 그 결정 때문에 생기는 어긋남은 모순이 아니고, 그 답으로 정리된 모순은 더 적지 않는다.
+- text 는 한 문장, stages 에는 서로 어긋나는 두 답의 단계 이름(예: "문제", "사람")을 적어라.` : "contradictions 는 빈 배열로 둬라."}
 
 [항목]
 ${items.join("\n")}
@@ -231,7 +235,7 @@ ${transcript(s)}`,
       type: "object", required: ["scores", "contradictions"],
       properties: {
         scores: { type: "array", items: { type: "object", required: ["key", "score", "reason"], properties: { key: { type: "string" }, score: { type: "number" }, reason: { type: "string" } } } },
-        contradictions: { type: "array", items: { type: "string" } },
+        contradictions: { type: "array", items: { type: "object", required: ["text", "stages"], properties: { text: { type: "string" }, stages: { type: "array", items: { type: "string" } } } } },
       },
     },
   );
@@ -241,7 +245,7 @@ function applyScores(s: Session, r: Scored) {
   const C = confirmOf(s);
   const valid = (k: string) => { const [st, i] = k.split(".").map(Number); return st < C && i < (stagesOf(s)[st]?.items.length ?? 0); };
   for (const x of r.scores) if (/^\d+\.\d+$/.test(x.key) && valid(x.key)) s.scores[x.key] = { score: Math.max(0, Math.min(1, x.score)), reason: x.reason };
-  if (s.stage >= C) s.contradictions = r.contradictions;
+  if (s.stage >= C) s.contradictions = contradictionsOf(s, r.contradictions);
   if (s.stage >= C) Object.assign(s.scores, confirmScores(s));
 }
 
@@ -340,7 +344,7 @@ async function writeDoc(s: Session, edit?: string): Promise<DocParts> {
 - summary: 한 줄 요약
 - sections: ${g.sections.length}개 마크다운 본문(제목 줄 없이). 순서대로
 ${g.sections.map((t, i) => `  ${i + 1} ${t}`).join("\n")}
-- decisions: 인터뷰에서 확정된 결정과 이유
+- decisions: 인터뷰에서 확정된 결정과 이유. [확인] 단계 답은 앞선 답을 정리한 최종 결정이니 앞 답과 다르면 그 답을 따른다
 ${edit ? `\n[이전 초안]\n${JSON.stringify(s.doc)}\n\n[사용자 수정 요청 — 반영하라]\n${edit}\n` : ""}
 [인터뷰]
 ${transcript(s)}`,
