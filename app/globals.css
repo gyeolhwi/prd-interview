@@ -7,7 +7,7 @@
 html { font-family: system-ui, "Apple SD Gothic Neo", sans-serif; -webkit-text-size-adjust: 100%; }
 body { margin: 0; color: var(--ink); background: var(--paper); line-height: 1.6; font-size: 16px; word-break: keep-all; overflow-wrap: anywhere; }
 main { max-width: 720px; margin: 0 auto; padding: 48px 16px 96px; }
-main.flow { max-width: 560px; padding: 16px 16px 200px; } /* 바닥은 하단 고정 줄에 가리지 않게 비운다 */
+main.flow { max-width: 560px; padding: 16px 16px calc(200px + env(safe-area-inset-bottom)); } /* 바닥은 하단 고정 줄(가장 높은 미리보기 줄 약 140~180px)에 가리지 않게 비운다 */
 
 h1 { font-size: 1.875rem; line-height: 1.35; font-weight: 800; letter-spacing: -0.03em; margin: 0 0 10px; }
 h2 { font-size: 1.0625rem; font-weight: 700; margin: 0 0 12px; }
@@ -76,6 +76,9 @@ textarea:focus-visible, input[type=text]:focus-visible { outline: none; } /* 자
 .bar::after { content: ""; position: absolute; top: -4px; bottom: -4px; left: calc(var(--pass) * 100%); width: 2px; border-radius: 1px; background: var(--ink); }
 .item { margin: 4px 0 16px; font-size: .9375rem; }
 .item .muted { margin-top: 4px; font-size: .875rem; }
+.fuzz .left { border-top: 1px solid var(--rule); padding: 12px 0 4px; }
+.fuzz .left h2 { font-size: .9375rem; margin: 0 0 4px; }
+.fuzz .left ul { margin: 0 0 8px; font-size: .875rem; }
 
 /* 질문이 화면의 제목 */
 .q { font-size: 1.6875rem; line-height: 1.38; font-weight: 800; letter-spacing: -0.03em; margin: 28px 0 20px; }

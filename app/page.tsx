@@ -135,6 +135,7 @@ function Interview({ id }: { id: string }) {
           <summary>
             <span>{STAGES[stage].name} 단계 모호도</span>
             <span className="num">{avg === undefined ? "채점 전" : `${avg.toFixed(2)} / 통과 ${PASS}`}</span>
+            {rem.length > 0 && <span>남은 질문 {rem.length}개</span>}
           </summary>
           {STAGES[stage].items.map((t, i) => {
             const sc = s.scores[key(stage, i)];
@@ -149,6 +150,12 @@ function Interview({ id }: { id: string }) {
               </div>
             );
           })}
+          {rem.length > 0 && (
+            <div className="left">
+              <h2>남은 질문 {rem.length}개</h2>
+              <ul>{rem.map((r) => <li key={r} className="muted">{r}</li>)}</ul>
+            </div>
+          )}
         </details>
       )}
 
@@ -158,7 +165,7 @@ function Interview({ id }: { id: string }) {
         <section className="ask" aria-labelledby="q">
           <h1 id="q" className="q">{s.pending.question}</h1>
           <ul className="options">
-            {s.pending.options.map((o) => (
+            {s.pending.options.filter((o) => o.label.trim() !== UNKNOWN).map((o) => ( // 잘 모르겠어요 lives in the dock
               <li key={o.label}>
                 <button className="option" disabled={busy} aria-busy={pressed === `option:${o.label}`} onClick={() => send("answer", o.label, `option:${o.label}`)}>
                   <span className="option-label">{o.label}{o.label.trim() === previous && <span className="picked">전에 고른 답</span>}</span>
@@ -201,7 +208,7 @@ function Interview({ id }: { id: string }) {
       {((s.status === "waiting" && s.pending) || (s.status === "running" && backButton)) && (
         <div className="dock">
           <div className="dock-in">
-            {s.status === "waiting" && s.pending && <button disabled={busy} aria-busy={pressed === "skip"} onClick={() => send("answer", UNKNOWN, "skip")} title="이 질문은 남은 질문으로 넘겨요">잘 모르겠어요</button>}
+            {s.status === "waiting" && s.pending && <button disabled={busy} aria-busy={pressed === "skip"} onClick={() => send("answer", UNKNOWN, "skip")} title="이 질문은 남은 질문으로 넘겨요">잘 모르겠어요{previous === UNKNOWN && <span className="picked">전에 고른 답</span>}</button>}
             {backButton}
           </div>
         </div>
