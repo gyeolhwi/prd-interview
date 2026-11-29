@@ -3,7 +3,7 @@ import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  LOW, MAX_CONFIRM_Q, PASS, UNKNOWN, back as undo, confirmOf, confirmScores, contradictionsOf, itemText, key, nextTarget, serve, stagesOf, toMarkdown,
+  LOW, MAX_CONFIRM_Q, PASS, UNKNOWN, back as undo, confirmOf, confirmScores, contradictionsOf, itemText, key, nextTarget, scoreStages, serve, stagesOf, toMarkdown,
   type DocParts, type Found, type Kind, type Pending, type Session,
 } from "./engine.ts";
 
@@ -53,7 +53,7 @@ export async function list() {
 
 export async function create(idea: string, kind: Kind = "new") {
   const id = `${new Date().toISOString().slice(0, 10)}-${Math.random().toString(36).slice(2, 8)}`;
-  const s: Session = { id, kind, idea, createdAt: new Date().toISOString(), stage: 0, scores: {}, contradictions: [], unknown: [], qa: [], status: "running" };
+  const s: Session = { id, kind, idea, createdAt: new Date().toISOString(), stage: 0, scores: {}, scoredQa: {}, contradictions: [], unknown: [], qa: [], status: "running" };
   await save(s);
   run(id);
   return s;
@@ -143,8 +143,10 @@ async function scoreStep(id: string): Promise<boolean> {
   if (!active(s)) return false;
   if (!fresh(s)) {
     const at = scoreKey(s);
+    // 확인 is derived in the same call (applyScores), so its answers count as seen too.
+    const seen = [...new Set([...scoreStages(s), Math.min(s.stage, confirmOf(s))])].map((i) => [i, s.qa.filter((q) => q.stage === i).length] as const);
     const r = await score(s);
-    await updateSame(s, (x) => { applyScores(x, r); x.scoredAt = at; });
+    await updateSame(s, (x) => { applyScores(x, r); x.scoredAt = at; if (x.scoredQa) for (const [i, n] of seen) x.scoredQa[i] = n; });
     return true;
   }
   const returned = s.pending && s.undone?.[s.pending.question] !== undefined; // being re-answered: its stage is not over
@@ -214,8 +216,7 @@ type Scored = { scores: { key: string; score: number; reason: string }[]; contra
 
 function score(s: Session) {
   const C = confirmOf(s);
-  const upto = Math.min(s.stage, C - 1);
-  const items = stagesOf(s).slice(0, upto + 1).flatMap((st, si) => st.items.map((t, ii) => `${key(si, ii)} ${st.name}: ${t}`));
+  const items = scoreStages(s).flatMap((si) => stagesOf(s)[si].items.map((t, ii) => `${key(si, ii)} ${stagesOf(s)[si].name}: ${t}`));
   return structured<Scored>(
     "score",
     `아래 인터뷰 내용만 근거로 각 항목이 얼마나 구체적으로 채워졌는지 0~1로 채점하라.
