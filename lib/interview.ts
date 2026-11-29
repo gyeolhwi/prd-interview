@@ -47,7 +47,7 @@ function update(id: string, fn: (s: Session) => void): Promise<Session> {
 export async function list() {
   const ids = await readdir(DATA).catch(() => [] as string[]);
   const all = await Promise.all(ids.filter(validId).map((id) => load(id).catch(() => null)));
-  return all.filter((s): s is Session => !!s).map(({ id, kind, idea, status, stage, createdAt }) => ({ id, kind, idea, status, stage, createdAt }))
+  return all.filter((s): s is Session => !!s).map(({ id, kind, idea, status, stage, createdAt, qa }) => ({ id, kind, idea, status, stage, createdAt, answered: qa.length }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
