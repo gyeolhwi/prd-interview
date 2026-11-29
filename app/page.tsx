@@ -5,7 +5,8 @@ import remarkGfm from "remark-gfm";
 import { KIND_LABEL, PASS, UNKNOWN, confirmOf, key, remaining, settled, stageAvg, stagesOf, type Kind, type Session } from "@/lib/engine.ts";
 
 type View = Session & { markdown: string };
-type Summary = Pick<Session, "id" | "kind" | "idea" | "status" | "stage">;
+type Summary = Pick<Session, "id" | "kind" | "idea" | "status" | "stage" | "createdAt"> & { answered: number };
+const when = (iso: string) => new Date(iso).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 const KIND_COPY: Record<Kind, { label: string; hint: string; placeholder: string }> = {
   new: { label: "어떤 걸 만들고 싶으세요?", hint: "처음 만드는 서비스나 기능", placeholder: "예: 동네 중고거래 앱 만들고 싶어" },
@@ -40,7 +41,7 @@ function Home() {
     <>
       <p className="brand">prd-interview</p>
       <h1>한두 줄 적으면, 질문에 답하며 Pre-PRD 한 장을 완성해요</h1>
-      <p className="lead">문제, 사람, 장면, 핵심, 경계 순서로 쉬운 질문을 드려요. 모르는 질문은 넘기면 돼요.</p>
+      <p className="lead">{stagesOf({ kind }).map((st) => st.name).join(", ")} 순서로 쉬운 질문을 드려요. 모르는 질문은 넘기면 돼요.</p>
       <div className="card question">
         <fieldset className="kind">
           <legend>문서 종류</legend>
@@ -67,7 +68,7 @@ function Home() {
             {list.map((s) => (
               <li key={s.id}>
                 <a href={`/?id=${s.id}`}>{s.idea}</a>
-                <span className="meta muted"><span>{KIND_LABEL[s.kind ?? "new"]}</span><span>{s.status === "done" ? "완료" : `${stagesOf(s)[Math.min(s.stage, confirmOf(s))].name} 단계`}</span></span>
+                <span className="meta muted"><span>{when(s.createdAt)}</span><span>답한 질문 {s.answered}개</span><span>{KIND_LABEL[s.kind ?? "new"]}</span><span>{s.status === "done" ? "완료" : `${stagesOf(s)[Math.min(s.stage, confirmOf(s))].name} 단계`}</span></span>
               </li>
             ))}
           </ul>
