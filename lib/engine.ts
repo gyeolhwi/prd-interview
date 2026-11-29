@@ -53,6 +53,7 @@ export type Session = {
   pending?: Pending;
   prepared?: Record<number, Pending[]>; // questions made ahead per stage, so answering never waits on Claude
   scoredAt?: string; // "<rev>:<qa count>:<stage>" the scores were computed for
+  scoredQa?: Record<number, number>; // per stage: how many of its answers the last applied scoring saw
   rev?: number; // +1 per back() or changed answer: background work started on an older rev is thrown away
   undone?: Record<string, string>; // question → answer taken back, shown again when the question returns
   status: Status;
@@ -76,6 +77,18 @@ export function stageAvg(s: Pick<Session, "scores" | "kind">, stage: number): nu
   const xs = stagesOf(s)[stage].items.map((_, i) => s.scores[key(stage, i)]?.score);
   if (xs.some((x) => x === undefined)) return undefined;
   return (xs as number[]).reduce((a, b) => a + b, 0) / xs.length;
+}
+
+const answered = (s: Pick<Session, "qa">, stage: number) => s.qa.filter((q) => q.stage === stage).length;
+
+/** Scores of this stage reflect all its answers. Sessions saved before scoredQa existed count as settled. */
+export const settled = (s: Pick<Session, "qa" | "scoredQa">, stage: number) => !s.scoredQa || s.scoredQa[stage] === answered(s, stage);
+
+/** Stages one scoring call covers: all at 확인 (it checks across stages), otherwise the current one plus earlier ones
+ *  not yet scored with all their answers. Fewer items keep the call short, so scores keep up with answering. */
+export function scoreStages(s: Pick<Session, "qa" | "scoredQa" | "stage" | "kind">): number[] {
+  const C = confirmOf(s), upto = Math.min(s.stage, C - 1);
+  return Array.from({ length: upto + 1 }, (_, i) => i).filter((i) => s.stage >= C || i === upto || !settled(s, i));
 }
 
 /** Item keys from interview stages (before 확인) that already scored. */
@@ -143,6 +156,7 @@ export function back(s: Session) {
   delete s.scores[q.target];
   // One answer can score several items of its stage, so the whole stage is rescored (확인 only re-derives its own).
   for (const k of Object.keys(s.scores)) if (Number(k.split(".")[0]) >= q.stage) delete s.scores[k];
+  if (s.scoredQa) for (const k of Object.keys(s.scoredQa).map(Number)) if (k >= q.stage) delete s.scoredQa[k];
   if (q.stage < confirmOf(s)) { // 확인 was based on answers that may now change
     s.contradictions = [];
     delete s.prepared?.[confirmOf(s)];
@@ -155,11 +169,13 @@ function lowest(s: Session, keys: string[], below: number): string | null {
   return open[0] ?? null;
 }
 
-/** 남은 질문: anything the user didn't know, any finished item still below PASS, unresolved contradictions. */
+/** 남은 질문: anything the user didn't know, any finished item still below PASS, unresolved contradictions.
+ *  A below-PASS item waits until its stage is scored with all its answers, so an outdated score never lists it. */
 export function remaining(s: Session): string[] {
   const out = new Set<string>();
   for (const k of interviewKeys(s)) {
-    if (Number(k.split(".")[0]) < s.stage && (s.unknown.includes(k) || s.scores[k].score < PASS)) out.add(itemText(s, k));
+    const st = Number(k.split(".")[0]);
+    if (st < s.stage && (s.unknown.includes(k) || (s.scores[k].score < PASS && settled(s, st)))) out.add(itemText(s, k));
   }
   for (const c of s.contradictions) out.add(`모순: ${c}`);
   return [...out];

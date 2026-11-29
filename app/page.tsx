@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { KIND_LABEL, PASS, UNKNOWN, confirmOf, key, remaining, stageAvg, stagesOf, type Kind, type Session } from "@/lib/engine.ts";
+import { KIND_LABEL, PASS, UNKNOWN, confirmOf, key, remaining, settled, stageAvg, stagesOf, type Kind, type Session } from "@/lib/engine.ts";
 
 type View = Session & { markdown: string };
 type Summary = Pick<Session, "id" | "kind" | "idea" | "status" | "stage">;
@@ -107,6 +107,7 @@ function Interview({ id }: { id: string }) {
   const STAGES = stagesOf(s), C = confirmOf(s);
   const stage = Math.min(s.stage, C);
   const avg = stageAvg(s, stage);
+  const scoring = (s.status === "running" || s.status === "waiting") && !settled(s, stage); // scores shown may not include the latest answers yet
   const rem = remaining(s);
   const backButton = s.qa.length > 0 && <button className="prev" disabled={busy} onClick={() => (!text.trim() || text === typed || window.confirm("적던 내용이 지워져요. 이전 질문으로 갈까요?")) && send("back")}>이전 질문</button>;
 
@@ -130,7 +131,7 @@ function Interview({ id }: { id: string }) {
         <section className="section" style={{ "--pass": PASS } as React.CSSProperties}>
           <div className="row spread">
             <h2 style={{ margin: 0 }}>{STAGES[stage].name} 단계 모호도</h2>
-            <span className="num muted">{avg === undefined ? "채점 전" : `평균 ${avg.toFixed(2)}, 통과 기준 ${PASS}`}</span>
+            <span className="num muted">{avg === undefined ? (scoring ? "채점 중…" : "채점 전") : `평균 ${avg.toFixed(2)}, 통과 기준 ${PASS}${scoring ? " (채점 중…)" : ""}`}</span>
           </div>
           {STAGES[stage].items.map((t, i) => {
             const sc = s.scores[key(stage, i)];
@@ -138,7 +139,7 @@ function Interview({ id }: { id: string }) {
             return (
               <div key={t} className="item">
                 <div className="row spread">
-                  <span>{t}</span><span className="num">{sc ? v.toFixed(1) : "채점 전"}</span>
+                  <span>{t}</span><span className="num">{sc ? v.toFixed(1) : scoring ? "채점 중" : "채점 전"}</span>
                 </div>
                 <div className="bar"><i style={{ width: `${v * 100}%`, background: v >= PASS ? "var(--ok)" : "var(--warn)" }} /></div>
                 {sc?.reason && <div className="muted">{sc.reason}</div>}
