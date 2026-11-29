@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { back, confirmOf, confirmScores, nextTarget, pick, remaining, serve, stagesOf, toMarkdown, type Session } from "./engine.ts";
+import { back, confirmOf, confirmScores, nextTarget, pick, remaining, scoreStages, serve, settled, stagesOf, toMarkdown, type Session } from "./engine.ts";
 
 const base = (p: Partial<Session> = {}): Session => ({
   id: "t", idea: "중고거래 앱", createdAt: "2026-11-22T00:00:00Z", stage: 0,
@@ -125,4 +125,32 @@ test("back returns to the last question and drops what its answer decided", () =
   s.pending = undefined;
   serve(s);
   assert.equal(s.pending!.question, "q1");
+});
+
+test("남은 질문 waits until a finished stage is scored with all its answers", () => {
+  const qa = [0, 0, 0, 0].map(() => ({ stage: 0, target: "0.1", question: "q", answer: "a" }));
+  const s = base({ stage: 1, qa, scores: { "0.0": sc(0.9), "0.1": sc(0.3), "0.2": sc(0.9) }, scoredQa: { 0: 2 } });
+  assert.deepEqual(remaining(s), [], "scores saw 2 of 4 answers: not listed yet");
+  s.unknown.push("0.2");
+  assert.deepEqual(remaining(s), ["문제: 그 방법이 왜 불편한가"], "잘 모르겠어요 is listed right away");
+  s.scoredQa![0] = 4;
+  assert.deepEqual(remaining(s), ["문제: 지금은 어떻게 해결하고 있나", "문제: 그 방법이 왜 불편한가"]);
+});
+
+test("scoring covers the current stage plus earlier stages not yet settled; 확인 covers all", () => {
+  const qa = [{ stage: 0, target: "0.0", question: "q", answer: "a" }, { stage: 1, target: "1.0", question: "q", answer: "a" }];
+  const s = base({ stage: 2, qa, scoredQa: { 0: 1, 1: 0 } });
+  assert.deepEqual(scoreStages(s), [1, 2]);
+  s.scoredQa![1] = 1;
+  assert.deepEqual(scoreStages(s), [2]);
+  s.stage = 5;
+  assert.deepEqual(scoreStages(s), [0, 1, 2, 3, 4]);
+  assert.equal(settled(base(), 0), true, "sessions saved before scoredQa count as settled");
+});
+
+test("back drops what the taken-back answer was scored with", () => {
+  const s = base({ stage: 1, qa: [{ stage: 0, target: "0.0", question: "A", answer: "a" }], scores: { "0.0": sc(0.9) }, scoredQa: { 0: 1, 1: 0 } });
+  back(s);
+  assert.deepEqual(s.scoredQa, {});
+  assert.equal(settled(s, 0), false);
 });
