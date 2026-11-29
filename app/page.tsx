@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { KIND_LABEL, PASS, UNKNOWN, confirmOf, key, remaining, stageAvg, stagesOf, type Kind, type Session } from "@/lib/engine.ts";
@@ -22,7 +22,7 @@ async function call(url: string, body?: object) {
 export default function Page() {
   const [id, setId] = useState<string | null>(null);
   useEffect(() => setId(new URLSearchParams(location.search).get("id")), []);
-  return <main>{id ? <Interview id={id} /> : <Home />}</main>;
+  return <main className={id ? "flow" : undefined}>{id ? <Interview id={id} /> : <Home />}</main>;
 }
 
 function Home() {
@@ -83,6 +83,7 @@ function Interview({ id }: { id: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [pressed, setPressed] = useState(""); // which answer button is being sent
+  const [writing, setWriting] = useState(false); // 직접 적을게요 opened, or 고칠 부분 말하기 in preview
 
   const refresh = useCallback(() => call(`/api/sessions/${id}`).then(setS).catch((e) => setErr(e.message)), [id]);
   useEffect(() => { refresh(); }, [refresh]);
@@ -95,11 +96,11 @@ function Interview({ id }: { id: string }) {
   // Going back: an answer that was typed (not picked) returns to the input to be edited.
   const asked = s?.pending, previous = asked && s.undone?.[asked.question];
   const typed = previous && !asked.options.some((o) => o.label.trim() === previous) ? previous : undefined;
-  useEffect(() => { if (typed) setText(typed); }, [asked?.question, typed]);
+  useEffect(() => { setWriting(!!typed); if (typed) setText(typed); }, [asked?.question, typed]);
 
   const send = async (action: string, t?: string, from = "") => {
     setBusy(true); setPressed(from); setErr("");
-    try { setS(await call(`/api/sessions/${id}`, { action, text: t, question: s?.pending?.question })); setText(""); } catch (e) { setErr((e as Error).message); }
+    try { setS(await call(`/api/sessions/${id}`, { action, text: t, question: s?.pending?.question })); setText(""); setWriting(false); } catch (e) { setErr((e as Error).message); }
     setBusy(false); setPressed("");
   };
 
@@ -108,30 +109,33 @@ function Interview({ id }: { id: string }) {
   const stage = Math.min(s.stage, C);
   const avg = stageAvg(s, stage);
   const rem = remaining(s);
-  const backButton = s.qa.length > 0 && <button className="prev" disabled={busy} onClick={() => (!text.trim() || text === typed || window.confirm("적던 내용이 지워져요. 이전 질문으로 갈까요?")) && send("back")}>이전 질문</button>;
+  const finished = s.status === "preview" || s.status === "done";
+  const backButton = s.qa.length > 0 && <button className="ghost" disabled={busy} onClick={() => (!text.trim() || text === typed || window.confirm("적던 내용이 지워져요. 이전 질문으로 갈까요?")) && send("back")}>이전</button>;
 
   return (
     <>
       {/* Always mounted: screen readers announce changes inside a live region, not one that appears with its text. */}
       <span role="status" className="sr-only">{pressed ? "답을 보내는 중…" : s.status === "running" ? "Claude가 다음 질문을 고르는 중…" : ""}</span>
-      <a href="/" className="back">처음 화면으로</a>
-      <h1>{s.idea}</h1>
-      <p className="muted">답한 질문 {s.qa.length}개, data/{s.id}/ 에 저장돼요</p>
-
-      <ol className="steps" aria-label="진행 단계">
+      <header className="top">
+        <a href="/" className="back">처음 화면으로</a>
+        {!finished && <span className="num muted">{STAGES[stage].name} {stage + 1}/{STAGES.length}</span>}
+      </header>
+      <ol className="track" aria-label="진행 단계">
         {STAGES.map((st, i) => (
-          <li key={st.name} className={`step ${i < s.stage ? "done" : i === s.stage ? "now" : ""}`} aria-current={i === s.stage ? "step" : undefined}>
-            <span>{i + 1}. {st.name}</span>
+          <li key={st.name} className={i < s.stage ? "done" : i === s.stage ? "now" : ""} aria-current={i === s.stage ? "step" : undefined}>
+            <span className="sr-only">{i + 1}. {st.name}{i < s.stage ? ", 끝남" : ""}</span>
           </li>
         ))}
       </ol>
+      <Idea text={s.idea} />
 
       {s.stage <= C && (
-        <section className="section" style={{ "--pass": PASS } as React.CSSProperties}>
-          <div className="row spread">
-            <h2 style={{ margin: 0 }}>{STAGES[stage].name} 단계 모호도</h2>
-            <span className="num muted">{avg === undefined ? "채점 전" : `평균 ${avg.toFixed(2)}, 통과 기준 ${PASS}`}</span>
-          </div>
+        <details className="fuzz" style={{ "--pass": PASS } as React.CSSProperties}>
+          {/* one line: room for a scoring-state note next to the average */}
+          <summary>
+            <span>{STAGES[stage].name} 단계 모호도</span>
+            <span className="num">{avg === undefined ? "채점 전" : `${avg.toFixed(2)} / 통과 ${PASS}`}</span>
+          </summary>
           {STAGES[stage].items.map((t, i) => {
             const sc = s.scores[key(stage, i)];
             const v = sc?.score ?? 0;
@@ -145,66 +149,103 @@ function Interview({ id }: { id: string }) {
               </div>
             );
           })}
+        </details>
+      )}
+
+      {s.status === "running" && <p className="status"><span className="spinner" aria-hidden="true" />Claude가 답을 살펴보고 다음 질문을 고르는 중…</p>}
+
+      {s.status === "waiting" && s.pending && (
+        <section className="ask" aria-labelledby="q">
+          <h1 id="q" className="q">{s.pending.question}</h1>
+          <ul className="options">
+            {s.pending.options.map((o) => (
+              <li key={o.label}>
+                <button className="option" disabled={busy} aria-busy={pressed === `option:${o.label}`} onClick={() => send("answer", o.label, `option:${o.label}`)}>
+                  <span className="option-label">{o.label}{o.label.trim() === previous && <span className="picked">전에 고른 답</span>}</span>
+                  <small>{o.description}</small>
+                </button>
+              </li>
+            ))}
+            <li>
+              {writing ? (
+                <div className="write">
+                  <label htmlFor="free" className="sr-only">직접 적기</label>
+                  <input id="free" type="text" autoFocus={!typed} value={text} onChange={(e) => setText(e.target.value)} placeholder="생각나는 대로 적어 주세요"
+                    onKeyDown={(e) => e.key === "Enter" && !busy && text.trim() && !e.nativeEvent.isComposing && send("answer", text, "send")} />
+                  <button className="primary" disabled={busy || !text.trim()} aria-busy={pressed === "send"} onClick={() => send("answer", text, "send")}>보내기</button>
+                </div>
+              ) : (
+                <button className="option" disabled={busy} onClick={() => setWriting(true)}><span className="option-label">직접 적을게요</span></button>
+              )}
+            </li>
+          </ul>
         </section>
       )}
 
-      {s.status === "running" && <div className="status"><span className="spinner" aria-hidden="true" />Claude가 답을 살펴보고 다음 질문을 고르는 중… {backButton}</div>}
+      {finished && (
+        <>
+          {s.status === "done" ? (
+            <div className="done-head">
+              <h1 className="q">확정했어요</h1>
+              <p className="muted">data/{s.id}/pre-prd.md 에 저장돼 있어요</p>
+            </div>
+          ) : <h1 className="q">이 문서로 확정할까요?</h1>}
+          {rem.length > 0 && <p className="left-note"><a href="#left">{rem.length}문항이 남은 질문으로 갔어요</a></p>}
+          <Document markdown={s.markdown} />
+        </>
+      )}
 
-      {s.status === "waiting" && s.pending && (
-        <div className="card question">
-          {backButton}
-          <div className="muted">{s.pending.header}</div>
-          <p className="question-text">{s.pending.question}</p>
-          {s.pending.options.map((o) => (
-            <button key={o.label} className="option" disabled={busy} aria-busy={pressed === `option:${o.label}`} onClick={() => send("answer", o.label, `option:${o.label}`)}>
-              {o.label}{o.label.trim() === previous && <span className="picked">전에 고른 답</span>}<small>{o.description}</small>
-            </button>
-          ))}
-          <label htmlFor="free" className="muted" style={{ display: "block", marginTop: 16 }}>직접 적기</label>
-          <div className="row">
-            <input id="free" type="text" value={text} onChange={(e) => setText(e.target.value)} style={{ flex: 1 }}
-              onKeyDown={(e) => e.key === "Enter" && !busy && text.trim() && !e.nativeEvent.isComposing && send("answer", text, "send")} />
-            <button className="primary" disabled={busy || !text.trim()} aria-busy={pressed === "send"} onClick={() => send("answer", text, "send")}>보내기</button>
-            <button disabled={busy} aria-busy={pressed === "skip"} onClick={() => send("answer", UNKNOWN, "skip")} title="이 질문은 남은 질문으로 넘겨요">넘기기</button>
+      {s.status === "error" && <div className="error" role="alert">진행이 멈췄어요: {s.error}</div>}
+      {err && <div role="alert" className="error">{err}</div>}
+
+      {((s.status === "waiting" && s.pending) || (s.status === "running" && backButton)) && (
+        <div className="dock">
+          <div className="dock-in">
+            {s.status === "waiting" && s.pending && <button disabled={busy} aria-busy={pressed === "skip"} onClick={() => send("answer", UNKNOWN, "skip")} title="이 질문은 남은 질문으로 넘겨요">잘 모르겠어요</button>}
+            {backButton}
           </div>
         </div>
       )}
-
-      {(s.status === "preview" || s.status === "done") && (
-        <div className="card question">
-          <h2>{s.status === "done" ? `확정했어요. data/${s.id}/pre-prd.md 에 저장돼 있어요` : "Pre-PRD 미리보기"}</h2>
-          <Document markdown={s.markdown} />
-          {s.status === "preview" && (
-            <>
-              <div className="row">
-                <button className="primary" disabled={busy} onClick={() => send("confirm")}>확정</button>
-                {backButton}
+      {s.status === "preview" && (
+        <div className="dock">
+          <div className="dock-in stack">
+            {writing && (
+              <div className="write">
+                <label htmlFor="edit" className="sr-only">고칠 부분</label>
+                <textarea id="edit" rows={2} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="예: 경계에 '결제 기능은 안 함'을 넣어 주세요" />
+                <button className="primary" disabled={busy || !text.trim()} onClick={() => send("revise", text)}>{busy ? "고치는 중…" : "수정 반영"}</button>
               </div>
-              <label htmlFor="edit" className="muted" style={{ display: "block", marginTop: 20 }}>고칠 부분</label>
-              <textarea id="edit" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="예: 경계에 '결제 기능은 안 함'을 넣어 주세요" />
-              <button disabled={busy || !text.trim()} onClick={() => send("revise", text)} style={{ marginTop: 8 }}>{busy ? "고치는 중…" : "수정 반영"}</button>
-            </>
-          )}
+            )}
+            {!writing && <button className="primary wide" disabled={busy} onClick={() => send("confirm")}>이 내용으로 확정</button>}
+            <div className="row">
+              <button disabled={busy} aria-expanded={writing} onClick={() => setWriting(!writing)}>{writing ? "고치기 닫기" : "고칠 부분 말하기"}</button>
+              {backButton}
+            </div>
+          </div>
         </div>
-      )}
-
-      {s.status === "error" && <div className="card error" role="alert">진행이 멈췄어요: {s.error}</div>}
-      {err && <div role="alert" className="error">{err}</div>}
-
-      {rem.length > 0 && (
-        <section className="section">
-          <h2>남은 질문</h2>
-          <ul>{rem.map((r) => <li key={r} className="muted">{r}</li>)}</ul>
-        </section>
       )}
     </>
   );
 }
 
-// The document sits under the page's h1 and the card's h2; wide tables scroll inside their own box.
+/** The idea as typed can run long: three lines, the rest one tap away. */
+function Idea({ text }: { text: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useEffect(() => { const p = ref.current; if (p) setLong(p.scrollHeight > p.clientHeight + 1); }, [text]);
+  return (
+    <div className="idea">
+      <p ref={ref} id="idea-text" className={open ? "" : "clamp"}>{text}</p>
+      {(long || open) && <button className="link" aria-expanded={open} aria-controls="idea-text" onClick={() => setOpen(!open)}>{open ? "접기" : "전체 보기"}</button>}
+    </div>
+  );
+}
+
+// The document sits under the page's h1; wide tables scroll inside their own box.
 const DOC_PARTS: Components = {
   a: ({ node: _, ...p }) => <a {...p} target="_blank" rel="noreferrer" />, // keep unsent edits on this page
-  h1: "h3", h2: "h4", h3: "h5", h4: "h6", h5: "h6",
+  h1: "h2", h2: ({ node: _, ...p }) => <h3 {...p} id={String(p.children).endsWith("남은 질문") ? "left" : undefined} />, h3: "h4", h4: "h5", h5: "h6",
   table: ({ node: _, ...p }) => <div className="table" tabIndex={0} role="group" aria-label="표"><table {...p} /></div>,
 };
 
@@ -220,13 +261,13 @@ function Document({ markdown }: { markdown: string }) {
     return () => clearTimeout(t);
   }, [note]);
   return (
-    <>
+    <article className="sheet">
       <div className="row">
         <button className="copy" onClick={copy}>Markdown 복사</button>
         <span role="status" className="muted">{note}</span>
       </div>
       {/* singleTilde off: "3~5명이 10~20분" is a range, not strikethrough */}
       <div className="md"><Markdown remarkPlugins={[[remarkGfm, { singleTilde: false }]]} components={DOC_PARTS}>{markdown}</Markdown></div>
-    </>
+    </article>
   );
 }
