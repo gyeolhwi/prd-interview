@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { back, confirmOf, confirmScores, nextTarget, pick, remaining, scoreStages, serve, settled, stagesOf, toMarkdown, type Session } from "./engine.ts";
+import { back, confirmOf, confirmScores, contradictionsOf, nextTarget, pick, remaining, scoreStages, serve, settled, stagesOf, toMarkdown, type Session } from "./engine.ts";
 
 const base = (p: Partial<Session> = {}): Session => ({
   id: "t", idea: "중고거래 앱", createdAt: "2026-11-22T00:00:00Z", stage: 0,
@@ -125,6 +125,19 @@ test("back returns to the last question and drops what its answer decided", () =
   s.pending = undefined;
   serve(s);
   assert.equal(s.pending!.question, "q1");
+});
+
+test("a 확인 answer settles what it asked: clashes with it are dropped, clashes between earlier answers stay", () => {
+  const found = [
+    { text: "회원 먼저라더니 확인에서 트레이너 먼저", stages: ["사람", "확인"] },
+    { text: "확인 단계 결정과 장면이 어긋남", stages: ["[확인]", "장면 단계"] },
+    { text: "예약 확정 방식이 서로 다름", stages: ["장면", "핵심"] },
+  ];
+  assert.deepEqual(contradictionsOf(base(), found), ["예약 확정 방식이 서로 다름"]);
+  assert.deepEqual(contradictionsOf(base({ kind: "maintenance" }), found), ["예약 확정 방식이 서로 다름"]);
+  // Once 확인 no longer reports a contradiction, it leaves 남은 질문 and 확인 scores full.
+  const s = base({ stage: 6, contradictions: contradictionsOf(base(), found.slice(0, 2)) });
+  assert.deepEqual([remaining(s), confirmScores(s)["5.0"].score], [[], 1]);
 });
 
 test("남은 질문 waits until a finished stage is scored with all its answers", () => {

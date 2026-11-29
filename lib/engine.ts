@@ -105,6 +105,15 @@ export function confirmScores(s: Pick<Session, "scores" | "contradictions" | "ki
   };
 }
 
+/** A contradiction as scoring reports it: one sentence and the names of the two stages whose answers clash. */
+export type Found = { text: string; stages: string[] };
+
+/** Contradictions worth asking about. A 확인 answer is the final decision on what it asked, so a clash with it is not one. */
+export function contradictionsOf(s: { kind?: Kind }, found: Found[]): string[] {
+  const C = stagesOf(s)[confirmOf(s)].name;
+  return found.filter((c) => !c.stages.some((n) => n.replace(/[[\]\s]|단계/g, "") === C)).map((c) => c.text);
+}
+
 /** What to ask next in the current stage, or null to move on. Derived from state so it survives restarts. */
 export function nextTarget(s: Session): string | null {
   const asked = s.qa.filter((q) => q.stage === s.stage).length;
