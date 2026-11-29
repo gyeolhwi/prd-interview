@@ -1,13 +1,20 @@
 import "./globals.css";
-import { IBM_Plex_Sans_KR } from "next/font/google";
+import localFont from "next/font/local";
 
-const plex = IBM_Plex_Sans_KR({ weight: ["400", "500", "700"], subsets: ["latin"], display: "swap", preload: false });
+// Self-hosted from the pretendard package: one variable file covers every weight the screens use.
+const pretendard = localFont({
+  src: "../node_modules/pretendard/dist/web/variable/woff2/PretendardVariable.woff2",
+  weight: "45 920",
+  display: "swap",
+  preload: false,
+  fallback: ["system-ui", "Apple SD Gothic Neo", "sans-serif"],
+});
 
 export const metadata = { title: "prd-interview" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ko" className={plex.className}>
+    <html lang="ko" className={pretendard.className}>
       <body>{children}</body>
     </html>
   );
